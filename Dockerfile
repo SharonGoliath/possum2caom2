@@ -3,7 +3,7 @@ FROM opencadc/matplotlib:${OPENCADC_PYTHON_VERSION}-slim AS builder
 ARG OPENCADC_PYTHON_VERSION
 
 RUN apt-get update --no-install-recommends && \
-    apt-get install -y build-essential busybox curl git libcfitsio-bin && \
+    apt-get install -y build-essential busybox curl git libcfitsio-bin wcslib-dev && \
     rm -rf /var/lib/apt/lists/ /tmp/* /var/tmp/*
 
 WORKDIR /usr/src/app
@@ -16,6 +16,46 @@ ARG OPENCADC_REPO=opencadc-metadata-curation
 RUN pip install git+https://github.com/${OPENCADC_REPO}/caom2pipe@${OPENCADC_BRANCH}#egg=caom2pipe
 
 RUN pip install git+https://github.com/${OPENCADC_REPO}/possum2caom2@${OPENCADC_BRANCH}#egg=possum2caom2
+
+# plane_metadata_compute_augmentation runs caom2-validator --compute.
+# The caom2 Gradle wrapper is 6.8.3, which needs JDK 11. libwcs comes from wcslib-dev.
+ARG CAOM2_BRANCH=main
+RUN arch="$(dpkg --print-architecture)" && \
+    case "$arch" in \
+      amd64) jarch=x64 ;; \
+      arm64) jarch=aarch64 ;; \
+      *) echo "unsupported architecture ${arch}" && exit 1 ;; \
+    esac && \
+    curl -fsSL -o /tmp/jdk11.tar.gz \
+      "https://api.adoptium.net/v3/binary/latest/11/ga/linux/${jarch}/jdk/hotspot/normal/eclipse?project=jdk" && \
+    mkdir -p /opt/jdk-11 && \
+    tar -xzf /tmp/jdk11.tar.gz -C /opt/jdk-11 --strip-components=1 && \
+    rm /tmp/jdk11.tar.gz && \
+    git clone --depth 1 --branch ${CAOM2_BRANCH} https://github.com/opencadc/caom2.git /tmp/caom2 && \
+    cd /tmp/caom2/caom2-validator && \
+    JAVA_HOME=/opt/jdk-11 PATH=/opt/jdk-11/bin:$PATH ../gradlew --no-daemon installDist && \
+    mkdir -p /opt/caom2-validator && \
+    cp -a build/install/caom2-validator/. /opt/caom2-validator/ && \
+    ln -s /opt/caom2-validator/bin/caom2-validator /usr/local/bin/caom2-validator && \
+    cd / && \
+    rm -rf /tmp/caom2 /root/.gradle && \
+    python3 - <<'PY'
+from pathlib import Path
+config_fqn = Path("/usr/local/.config/config.yml")
+text = config_fqn.read_text()
+if "lookup:\n" not in text:
+    raise SystemExit("lookup section missing from /usr/local/.config/config.yml")
+if "caom2_validator_fqn:" not in text:
+    text = text.replace(
+        "lookup:\n",
+        "lookup:\n  caom2_validator_fqn: /usr/local/bin/caom2-validator\n",
+        1,
+    )
+    config_fqn.write_text(text)
+PY
+
+ENV JAVA_HOME=/opt/jdk-11
+ENV PATH=/opt/jdk-11/bin:${PATH}
 
 RUN useradd --create-home --shell /bin/bash cadcops
 USER cadcops

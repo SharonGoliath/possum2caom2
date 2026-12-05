@@ -86,12 +86,13 @@ from caom2pipe.name_builder_composable import EntryBuilder
 from caom2pipe.reader_composable import FileMetadataReader
 from caom2pipe.run_composable import run_by_state, run_by_todo
 from caom2pipe.transfer_composable import ScienceTransfer, VoScienceTransfer
+from caom2pipe import plane_metadata_compute_augmentation
 from possum2caom2 import fits2caom2_augmentation, preview_augmentation, storage_name
 from possum2caom2.possum_execute import RCloneClients, RCloneEntryBuilder, RCloneTransfer, remote_execution
 from vos import Client
 
 
-META_VISITORS = [fits2caom2_augmentation]
+META_VISITORS = [fits2caom2_augmentation, plane_metadata_compute_augementation]
 DATA_VISITORS = [preview_augmentation]
 
 
