@@ -95,6 +95,7 @@ lookup:
   rename_version: v1
   rename_prefix: PSM
   rclone_include_pattern: "*[iqu].fits"
+  rclone_tune_parameters: --transfer
 # how to control the work that gets done
 # possible values are:
 # - scrape - read the headers, write out the xml - kind of a test mode

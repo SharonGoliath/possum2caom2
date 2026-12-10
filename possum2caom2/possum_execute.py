@@ -105,6 +105,18 @@ META_VISITORS = [fits2caom2_augmentation]
 DATA_VISITORS = [preview_augmentation, spectral_augmentation]
 
 
+def rclone_copy_cmd(config, arguments):
+    """rclone copy with tune flags in the options slot, before the paths."""
+    tune = config.lookup.get('rclone_tune_parameters', '')
+    if isinstance(tune, str):
+        tune = tune.strip()
+    else:
+        tune = ''
+    if tune:
+        return f'rclone copy {tune} {arguments}'
+    return f'rclone copy {arguments}'
+
+
 class RCloneClients(ClientCollection):
 
     def __init__(self, config):
@@ -390,6 +402,7 @@ class RCloneTransfer(ScienceTransfer):
 
     def __init__(self, config):
         super().__init__()
+        self._config = config
         if 'pawsey' in config.data_sources[0]:
             self._remote_key = config.data_sources[0].replace('/', ':', 1)
         else:
@@ -397,7 +410,13 @@ class RCloneTransfer(ScienceTransfer):
         self._rclone_config_fqn = config.lookup.get('rclone_config_fqn')
 
     def get(self, source, dest_fqn):
-        exec_cmd(f'rclone copy --config {self._rclone_config_fqn} {self._remote_key}/{source} {os.path.dirname(dest_fqn)}')
+        destination = os.path.dirname(dest_fqn)
+        exec_cmd(
+            rclone_copy_cmd(
+                self._config,
+                f'--config {self._rclone_config_fqn} {self._remote_key}/{source} {destination}',
+            )
+        )
 
     def failure_action(self, original_fqn, destination_fqn, msg):
         self._logger.error(
@@ -560,8 +579,11 @@ class RemoteIncrementalDataSource(IncrementalDataSource):
             # --max-age  -> only transfer files younger than this in s
             # --min-age -> only transfer files older than this in s
             exec_cmd(
-                f'rclone copy {self._remote_key} {execution_unit.working_directory} --max-age={prev_exec_dt.isoformat()} '
-                f'--min-age={exec_dt.isoformat()} --include={self._data_source_extensions}'
+                rclone_copy_cmd(
+                    self._config,
+                    f'{self._remote_key} {execution_unit.working_directory} --max-age={prev_exec_dt.isoformat()} '
+                    f'--min-age={exec_dt.isoformat()} --include={self._data_source_extensions}',
+                )
             )
         self._logger.debug('End get_time_box_work')
         return execution_unit

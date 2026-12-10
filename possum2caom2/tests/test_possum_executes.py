@@ -778,3 +778,33 @@ def test_rclone_transfer(exec_cmd_mock, test_config):
     exec_cmd_mock.assert_called_with(
         'rclone copy --config None pawsey_test:acacia/possum1234/component/tile/test_source.fits /tmp'
     ), 'wrong exec_cmd'
+    test_config.lookup['rclone_tune_parameters'] = '  --transfers 16 --checkers 8  '
+    test_subject = possum_execute.RCloneTransfer(test_config)
+    test_subject.get(test_source, test_destination)
+    exec_cmd_mock.assert_called_with(
+        'rclone copy --transfers 16 --checkers 8 --config None '
+        'pawsey_test:acacia/possum1234/component/tile/test_source.fits /tmp'
+    ), 'tune flags belong before the paths'
+
+
+def test_time_box_copy_inserts_tune_parameters(test_config, tmp_path):
+    test_config.working_directory = str(tmp_path)
+    test_config.log_to_file = False
+    test_config.lookup['rclone_tune_parameters'] = '--transfers 16 --checkers 8'
+    prev_exec_dt = datetime(2023, 10, 28, 20, 47, 49)
+    exec_dt = datetime(2023, 10, 30, 20, 47, 49)
+    metadata_reader = Mock()
+    metadata_reader.get_time_box_work_parameters.return_value = (1, exec_dt)
+    test_subject = possum_execute.RemoteIncrementalDataSource(
+        test_config, 'pawsey_test/acacia/possum1234', metadata_reader
+    )
+    with patch('possum2caom2.possum_execute.exec_cmd') as exec_cmd_mock:
+        test_subject.get_time_box_work(prev_exec_dt, exec_dt)
+    working_directory = (
+        f'{tmp_path}/2023-10-28T20_47_49_2023-10-30T20_47_49'
+    )
+    exec_cmd_mock.assert_called_once_with(
+        'rclone copy --transfers 16 --checkers 8 '
+        f'pawsey_test:acacia/possum1234 {working_directory} '
+        '--max-age=2023-10-28T20:47:49 --min-age=2023-10-30T20:47:49 --include=*[iqu].fits'
+    )
