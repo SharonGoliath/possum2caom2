@@ -1,31 +1,21 @@
-ARG OPENCADC_PYTHON_VERSION=3.12
-FROM opencadc/matplotlib:${OPENCADC_PYTHON_VERSION}-slim AS builder
-ARG OPENCADC_PYTHON_VERSION
+FROM images.opencadc.org/library/cadc-java:1
 
-RUN apt-get update --no-install-recommends && \
-    apt-get install -y build-essential busybox bzip2 curl git libcfitsio-bin && \
-    rm -rf /var/lib/apt/lists/ /tmp/* /var/tmp/*
+# cadc-java ends as the unprivileged opencadc user.
+USER root
 
-WORKDIR /usr/src/app
-ADD https://rclone.org/install.sh /usr/src/app
-RUN chmod 755 /usr/src/app/install.sh && /bin/bash -c "/usr/src/app/install.sh"
-
-ARG OPENCADC_BRANCH=main
-ARG OPENCADC_REPO=opencadc-metadata-curation
-
-RUN pip install git+https://github.com/${OPENCADC_REPO}/caom2pipe@${OPENCADC_BRANCH}#egg=caom2pipe
-
-RUN pip install git+https://github.com/${OPENCADC_REPO}/possum2caom2@${OPENCADC_BRANCH}#egg=possum2caom2
+RUN dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm && \
+    dnf install -y python3 python3-pip python3-devel gcc gcc-c++ git curl tar unzip cfitsio cfitsio-utils && \
+    dnf clean all
 
 # plane_metadata_compute_augmentation runs caom2-validator --compute.
 # The caom2 Gradle wrapper is 6.8.3, which needs JDK 11.
-# cadc-wcs unpacks its own libwcs.so.8.4, built against glibc >= 2.38.
-# Rebuild wcslib 8.4 here and replace that file so it links this image's glibc.
+# cadc-wcs 2.3.0 from Maven Central ships its native code. That jar runs
+# on the glibc in this AlmaLinux 10 base image. cadc-erfa does the same.
 ARG CAOM2_BRANCH=main
-RUN arch="$(dpkg --print-architecture)" && \
+RUN arch="$(rpm --eval '%{_arch}')" && \
     case "$arch" in \
-      amd64) jarch=x64; earch=x86_64 ;; \
-      arm64) jarch=aarch64; earch=aarch64 ;; \
+      x86_64) jarch=x64 ;; \
+      aarch64) jarch=aarch64 ;; \
       *) echo "unsupported architecture ${arch}" && exit 1 ;; \
     esac && \
     curl -fsSL -o /tmp/jdk11.tar.gz \
@@ -35,26 +25,31 @@ RUN arch="$(dpkg --print-architecture)" && \
     rm /tmp/jdk11.tar.gz && \
     git clone --depth 1 --branch ${CAOM2_BRANCH} https://github.com/opencadc/caom2.git /tmp/caom2 && \
     cd /tmp/caom2/caom2-validator && \
+    printf '\ndependencies {\n    implementation "org.opencadc:cadc-wcs:2.3.0"\n    implementation "org.opencadc:cadc-erfa:[1.0,2.0)"\n}\n' >> build.gradle && \
     JAVA_HOME=/opt/jdk-11 PATH=/opt/jdk-11/bin:$PATH ../gradlew --no-daemon installDist && \
     mkdir -p /opt/caom2-validator && \
     cp -a build/install/caom2-validator/. /opt/caom2-validator/ && \
     ln -s /opt/caom2-validator/bin/caom2-validator /usr/local/bin/caom2-validator && \
     cd / && \
-    rm -rf /tmp/caom2 /root/.gradle && \
-    curl -fsSL -o /tmp/wcslib-8.4.tar.bz2 \
-      https://www.atnf.csiro.au/computing/software/wcs/wcslib-releases/wcslib-8.4.tar.bz2 && \
-    tar -xjf /tmp/wcslib-8.4.tar.bz2 -C /tmp && \
-    cd /tmp/wcslib-8.4 && \
-    ./configure --prefix=/usr/local --without-cfitsio --without-pgplot && \
-    make -j"$(nproc)" && \
-    make install && \
-    mkdir -p /tmp/wcsjar/linux/${earch} && \
-    cp -L /usr/local/lib/libwcs.so.8.4 /tmp/wcsjar/linux/${earch}/libwcs.so.8.4 && \
-    /opt/jdk-11/bin/jar uf /opt/caom2-validator/lib/cadc-wcs-*.jar \
-      -C /tmp/wcsjar linux/${earch}/libwcs.so.8.4 && \
-    cd / && \
-    rm -rf /tmp/wcslib-8.4 /tmp/wcslib-8.4.tar.bz2 /tmp/wcsjar && \
-    python3 - <<'PY'
+    rm -rf /tmp/caom2 /root/.gradle
+
+WORKDIR /usr/src/app
+ADD https://rclone.org/install.sh /usr/src/app
+RUN chmod 755 /usr/src/app/install.sh && /bin/bash -c "/usr/src/app/install.sh"
+
+ARG OPENCADC_BRANCH=main
+ARG OPENCADC_REPO=opencadc-metadata-curation
+
+# --prefix /usr/local puts scripts in /usr/local/bin and config in /usr/local/.config,
+# which is where docker-entrypoint.sh reads them.
+RUN python3 -m pip install --prefix /usr/local --break-system-packages \
+    matplotlib \
+    git+https://github.com/${OPENCADC_REPO}/caom2pipe@${OPENCADC_BRANCH}#egg=caom2pipe
+
+RUN python3 -m pip install --prefix /usr/local --break-system-packages \
+    git+https://github.com/${OPENCADC_REPO}/possum2caom2@${OPENCADC_BRANCH}#egg=possum2caom2
+
+RUN python3 - <<'PY'
 from pathlib import Path
 config_fqn = Path("/usr/local/.config/config.yml")
 text = config_fqn.read_text()
@@ -70,10 +65,9 @@ if "caom2_validator_fqn:" not in text:
 PY
 
 ENV JAVA_HOME=/opt/jdk-11
-ENV PATH=/opt/jdk-11/bin:${PATH}
+ENV PATH=/usr/local/bin:/opt/jdk-11/bin:${PATH}
 
 RUN useradd --create-home --shell /bin/bash cadcops
 USER cadcops
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-

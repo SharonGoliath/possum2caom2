@@ -92,7 +92,7 @@ from possum2caom2.possum_execute import RCloneClients, RCloneEntryBuilder, RClon
 from vos import Client
 
 
-META_VISITORS = [fits2caom2_augmentation, plane_metadata_compute_augementation]
+META_VISITORS = [fits2caom2_augmentation, plane_metadata_compute_augmentation]
 DATA_VISITORS = [preview_augmentation]
 
 
